@@ -1,789 +1,407 @@
 # 🏥 Smart Medical Assistant
 
-An intelligent agentic RAG (Retrieval-Augmented Generation) system that answers medical questions by autonomously deciding whether to search recent medical research papers from PubMed, retrieve information from locally uploaded medical PDFs, or combine both sources.
+An agentic RAG system for medical questions. For each question it decides whether to search **PubMed**, your **uploaded PDFs**, both, or neither, then answers with the sources it used.
 
-**⚠️ DISCLAIMER**: This tool is for educational and informational purposes only and does not constitute medical advice. Always consult qualified healthcare professionals for medical decisions, diagnoses, or treatment plans.
+> **⚠️ Disclaimer:** for education and information only. It is not medical advice. Always consult a qualified healthcare professional.
 
 ## Features
 
-- **🤖 Intelligent Agent**: Automatically selects appropriate information sources based on query analysis
-- **📚 PubMed Integration**: Searches recent medical research papers from NCBI PubMed database
-- **📄 Local RAG**: Searches uploaded medical PDF documents using vector similarity
-- **🔄 Hybrid Search**: Combines both sources when comprehensive answers are needed
-- **🎯 Smart Citations**: Distinguishes between PubMed papers and local documents with proper attribution
-- **💬 Web App ("Pulse")**: React + TypeScript site with live progress ("searching your documents / PubMed"), an evidence panel for every answer, drag & drop PDFs, Arabic/RTL and dark mode
-- **🔒 Medical Safety**: Built-in guardrails for uncertainty handling and appropriate disclaimers
+- **Agentic routing** with LangGraph: PubMed, local documents, both, or a direct answer
+- **Local RAG** over PDFs, isolated per user and workspace
+- **Evidence panel** listing the document pages and PubMed papers behind each answer
+- **Two LLM providers:** Cohere (default) or Google Gemini
+- **Web app ("Pulse")** in React + TypeScript with live progress, drag & drop upload, Arabic/RTL and dark mode
+- **Accounts:** sign up with Google, password reset by email code, signed httpOnly session cookies
+- **Saved conversations** per workspace
 
-## Architecture
+## How it works
 
 ```mermaid
 graph TD
-    User[User] -->|Query| WebUI[Web app - React + TypeScript, served by FastAPI]
-    User -->|Upload PDF| WebUI
-    
-    WebUI -->|User Query| StateGraph[LangGraph StateGraph]
-    
-    StateGraph --> AgentNode[Agent Node<br/>Query Analysis & Tool Selection]
-    AgentNode -->|Tool Decisions| ToolExecNode[Tool Executor Node]
-    
-    ToolExecNode -->|Execute| PubMedTool[PubMed Tool]
-    ToolExecNode -->|Execute| RAGTool[RAG Tool<br/>scoped to selected Project]
-    
-    PubMedTool -->|Query| EntrezAPI[NCBI Entrez API]
-    EntrezAPI -->|Papers| PubMedTool
-    
-    RAGTool -->|Similarity Search<br/>filtered by project_id| Qdrant[Qdrant<br/>vectors + project_id payload]
-    Qdrant -->|chunk_id + score| RAGTool
-    RAGTool -->|Resolve full text| MongoDB[(MongoDB<br/>projects / files / chunks)]
-    MongoDB -->|Chunk text + metadata| RAGTool
-    
-    PDFLoader[PDF Loader] -->|Extract & Chunk| Embedder[Embedding Model]
-    PDFLoader -->|Store chunk text + file metadata| MongoDB
-    Embedder -->|Embeddings| Qdrant
-    
-    WebUI -->|Create/Select Project| MongoDB
-    WebUI -->|PDF Upload scoped to Project| PDFLoader
-    
-    PubMedTool -->|Results| ToolExecNode
-    RAGTool -->|Results| ToolExecNode
-    
-    ToolExecNode -->|Tool Outputs| FinalNode[Final Response Node]
-    FinalNode -->|Call LLM| GeminiLLM[Gemini 1.5 Flash]
-    GeminiLLM -->|Generated Answer| FinalNode
-    
-    FinalNode -->|Final Answer + Citations| StateGraph
-    StateGraph -->|Response| WebUI
-    WebUI -->|Display| User
+    Q[Question] --> A[Agent node]
+    A -->|research question| P[PubMed tool]
+    A -->|uploaded documents| R[RAG tool]
+    A -->|no retrieval needed| F[Final response node]
+    P --> F
+    R --> F
+    F --> ANS[Answer + sources]
+
+    P <--> N[(NCBI Entrez)]
+    R <--> V[(Qdrant: vectors)]
+    R <--> M[(MongoDB: chunk text)]
 ```
 
-## Technology Stack
+- Questions that explicitly mention a file, PDF, CV or document (English or Arabic) go straight to the RAG tool. Otherwise the LLM chooses the tools.
+- **Ingestion:** PDF → text per page → overlapping chunks → MongoDB (text) + Qdrant (embeddings). Chunks never cross pages, so cited page numbers are exact.
 
-- **Workflow Orchestration**: LangGraph StateGraph
-- **Language Model**: Google Gemini 1.5 Flash
-- **Vector Database**: Qdrant (embeddings, filtered per project)
-- **Metadata & Content Storage**: MongoDB (projects, file metadata, chunk text)
-- **Embeddings**: sentence-transformers/all-MiniLM-L6-v2
-- **Medical Research API**: NCBI PubMed (via Biopython)
-- **User Interface**: React 18 + TypeScript + Vite (`web/`), served by a FastAPI JSON API (`api/`)
-- **Document Processing**: PyPDF2 with RecursiveCharacterTextSplitter
+## Tech stack
 
-## Prerequisites
+| Layer | Technology |
+|---|---|
+| Orchestration | LangGraph + LangChain |
+| LLM | Cohere `command-a-03-2025` (default) or Google Gemini |
+| Embeddings | `sentence-transformers/all-MiniLM-L6-v2` (runs on CPU) |
+| Storage | Qdrant (vectors), MongoDB (users, workspaces, files, chunks, conversations) |
+| Research | NCBI PubMed via Biopython |
+| Backend | FastAPI |
+| Frontend | React 18, TypeScript, Vite |
 
-- **Python**: 3.9 or higher
-- **MongoDB**: a running instance (local or Atlas)
-- **Qdrant**: a running instance (local or Qdrant Cloud)
-- **API Keys**:
-  - Google Gemini API key ([Get it here](https://makersuite.google.com/app/apikey))
-  - NCBI email (required for PubMed API)
-  - NCBI API key (optional, for higher rate limits)
+## Getting started
 
-### Running MongoDB and Qdrant locally with Docker
+### Prerequisites
 
-```bash
-docker run -d -p 27017:27017 --name mongo mongo:7
-docker run -d -p 6333:6333 --name qdrant qdrant/qdrant
-```
+- Python 3.10+ (3.10–3.12 recommended)
+- Node.js 18+
+- MongoDB and Qdrant (local or cloud)
+- A Cohere **or** Gemini API key
+- A Google OAuth client ID (required to create accounts)
 
-## Quick Start
-
-### 1. Clone Repository
+### 1. Clone and install
 
 ```bash
-git clone <repository-url>
-cd smart-medical-assistant
-```
+git clone https://github.com/kareem1099/Medical-Assitant.git
+cd Medical-Assitant
 
-### 2. Install Dependencies
-
-```bash
-# Create virtual environment (recommended)
 python -m venv venv
-
-# Activate virtual environment
-# On Linux/Mac:
-source venv/bin/activate
-# On Windows:
-venv\Scripts\activate
-
-# Install dependencies
+source venv/bin/activate        # Windows: venv\Scripts\activate
 pip install -r requirements.txt
 ```
 
-### 3. Configure Environment
+### 2. Start MongoDB and Qdrant
 
 ```bash
-# Copy environment template
-cp .env.example .env
-
-# Edit .env and add your API keys
+docker run -d -p 27017:27017 -v mongo_data:/data/db --name mongo mongo:7
+docker run -d -p 6333:6333 -v qdrant_data:/qdrant/storage --name qdrant qdrant/qdrant
 ```
 
-Required environment variables in `.env`:
+### 3. Configure
+
+```bash
+cp .env.example .env
+```
+
+**Cohere (default):**
+
 ```env
 LLM_PROVIDER=cohere
-COHERE_API_KEY=your_cohere_api_key_here
+COHERE_API_KEY=your_key
 LLM_MODEL=command-a-03-2025
-GEMINI_API_KEY=
-NCBI_EMAIL=                      # Optional fallback; users enter email in the UI
-NCBI_API_KEY=your_ncbi_api_key_here  # Optional
-
-MONGO_URI=mongodb://localhost:27017
-MONGO_DB_NAME=medical_assistant
-
-QDRANT_URL=http://localhost:6333
-QDRANT_API_KEY=                      # Optional, for Qdrant Cloud
-QDRANT_COLLECTION_NAME=medical_chunks
 ```
 
-### 4. Build the web front-end (once, and after changing `web/`)
+**Gemini:**
 
-Requires Node.js 18+.
+```env
+LLM_PROVIDER=gemini
+GEMINI_API_KEY=your_key
+LLM_MODEL=gemini-3.8-flash
+```
+
+> `LLM_MODEL` must match the provider. Changing `LLM_PROVIDER` alone keeps the Cohere model name and requests will fail.
+
+**Google sign-in:** in Google Cloud Console → APIs & Services → Credentials, create an OAuth 2.0 Client ID of type *Web application*. Add `http://localhost:7860` (and `http://localhost:5173` for development) to *Authorized JavaScript origins*, then set:
+
+```env
+GOOGLE_CLIENT_ID=your_client_id
+APP_SECRET=a_long_random_string
+```
+
+### 4. Build the frontend and run
 
 ```bash
 cd web
 npm install
 npm run build
-```
-
-### 5. Run Application
-
-```bash
+cd ..
 python app.py
 ```
 
-Open http://localhost:7860. The server binds to `127.0.0.1` by default; set `APP_HOST=0.0.0.0` to expose it on your network.
-Set `APP_SECRET` in `.env` to keep people signed in across restarts.
+Open http://localhost:7860.
 
-### Front-end development (hot reload)
+### Frontend development
 
-Run `python app.py` in one terminal and the Vite dev server in another; it proxies `/api` to the Python server:
+With `python app.py` running, start the Vite dev server in a second terminal:
 
 ```bash
 cd web
 npm run dev
 ```
 
-Then open http://localhost:5173.
+Open http://localhost:5173.
 
-## Usage Guide
+## Usage
 
-### Projects (Workspaces)
+1. Sign in with Google. A first workspace is created for you.
+2. Upload PDFs in the **Library** tab. Re-uploading the same file name replaces it.
+3. For PubMed search, add your email in **Settings** (or set `NCBI_EMAIL`).
+4. Ask a question and check the **Evidence** panel.
 
-Every document and every RAG query is scoped to a **project**:
-
-1. Use the workspace switcher at the top of the left sidebar (every account starts with "My first workspace")
-2. Create a new workspace from the same menu, or delete one (with its documents and conversations)
-3. Upload PDFs and ask questions — both are scoped to the selected workspace
-4. Each workspace has its own isolated set of documents/chunks (Qdrant search results are filtered by `project_id` and `user_id`, and MongoDB stores each workspace's files/chunks separately)
-
-### Asking Questions
-
-The agent automatically selects the appropriate information source based on your query:
-
-#### PubMed-Only Queries
-Questions about recent research, latest studies, or published findings:
-```
-"What are the latest diabetes treatment guidelines published in 2023?"
-"Recent research on COVID-19 vaccine efficacy"
-"What do current studies say about hypertension medication?"
-```
-
-#### Local Document Queries
-Questions about uploaded documents or organizational protocols:
-```
-"What does our hospital protocol say about patient admission?"
-"According to the uploaded guidelines, what are the discharge criteria?"
-"Summarize our diabetes management protocol"
-```
-
-#### Hybrid Queries
-Questions requiring both sources:
-```
-"How does our diabetes protocol compare to recent research?"
-"Are our treatment guidelines aligned with latest published studies?"
-"Update recommendations based on 2023 research and our current protocols"
-```
-
-#### General Medical Queries
-Basic medical knowledge questions:
-```
-"What is hypertension?"
-"Explain how insulin works"
-"What are the symptoms of pneumonia?"
-```
-
-### Uploading PDFs
-
-1. Open the **Library** tab in the right panel
-2. Drop PDFs onto it (or click to browse) - several at once is fine
-3. A progress bar shows the upload, then "Reading & indexing pages…"
-4. Uploading a file with the same name replaces the previous copy; the trash icon removes a document
-
-### Citations
-
-Citations appear as coloured chips inside the answer (teal = your documents, violet = PubMed), and the
-**Evidence** panel lists every page and paper the answer used, with relevance scores and PubMed links.
-Answers that needed no search say so - the model is instructed never to invent references.
-
-Format used by the model:
-- **PubMed papers**: `[Title, Journal, Publication Date]`
-- **Local documents**: `[Filename, Page X]`
-- **Relevance scores**: Included for local document citations
-
-## Project Structure
-
-```
-smart-medical-assistant/
-├── app.py                    # Main application entry point
-├── config/                   # Configuration management
-│   ├── settings.py          # Pydantic settings with validation
-│   └── logging_config.py    # Logging configuration
-├── graph/                    # LangGraph workflow components
-│   ├── state.py             # State schema (TypedDict)
-│   ├── nodes.py             # Agent & final response nodes
-│   └── workflow.py          # StateGraph construction
-├── tools/                    # Tool implementations
-│   ├── pubmed_tool.py       # PubMed search tool
-│   ├── rag_tool.py          # Local RAG search tool
-│   └── pdf_loader.py        # PDF processing and ingestion
-├── prompts/                  # Prompt templates
-│   ├── system_prompt.py     # System-level instructions
-│   └── routing_prompt.py    # Agent routing logic
-├── api/                      # FastAPI JSON API + static hosting of web/dist
-│   ├── server.py            # Routes (auth, workspaces, files, conversations, streaming chat)
-│   └── sessions.py          # Signed httpOnly session cookie
-├── web/                      # React + TypeScript front-end ("Pulse")
-│   ├── src/App.tsx          # App state and data flow
-│   ├── src/components/      # Sidebar, Chat, EvidencePanel, AuthScreen, ...
-│   └── src/styles.css       # Design system (light + dark)
-├── src/                      # Controllers, services (assistant, citations, documents), stores
-├── ui/                       # Legacy Gradio interface (no longer started by app.py)
-├── db/                       # MongoDB and Qdrant data-access clients
-├── tests/                    # Regression tests
-│   └── test_pdf_loader.py
-├── logs/                     # Application logs
-│   └── app.log              # (created on startup)
-├── requirements.txt          # Runtime dependencies
-├── requirements-dev.txt      # Test/development dependencies
-├── .env.example             # Environment variable template
-└── README.md                # This file
-```
+| Question type | Example |
+|---|---|
+| Research | "Recent studies on hypertension treatment" |
+| Your documents | "According to the uploaded protocol, what are the discharge criteria?" |
+| Both | "How does our uploaded diabetes protocol compare to recent research?" |
+| General | "Explain how insulin works" |
 
 ## Configuration
 
-### Required Environment Variables
-
-| Variable | Description | Required |
-|----------|-------------|----------|
-| `COHERE_API_KEY` | Cohere API key | Yes when `LLM_PROVIDER=cohere` |
-| `GEMINI_API_KEY` | Google Gemini API key | Yes when `LLM_PROVIDER=gemini` |
-| `NCBI_EMAIL` | Optional fallback; users normally enter email in the UI | No |
-| `NCBI_API_KEY` | NCBI API key (higher rate limits) | No |
-
-### Optional Configuration
-
-All parameters have sensible defaults but can be overridden in `.env`:
-
 | Variable | Default | Description |
-|----------|---------|-------------|
-| `EMBEDDING_MODEL` | sentence-transformers/all-MiniLM-L6-v2 | Embedding model |
-| `LLM_PROVIDER` | cohere | LLM provider (`cohere` or `gemini`) |
-| `LLM_MODEL` | command-a-03-2025 | Chat model name |
-| `LLM_TEMPERATURE` | 0.1 | Generation temperature (0.0-2.0) |
-| `CHUNK_SIZE` | 1000 | Text chunk size |
-| `CHUNK_OVERLAP` | 200 | Chunk overlap |
-| `TOP_K` | 5 | Number of results to retrieve |
-| `SCORE_THRESHOLD` | 0.2 | Minimum relevance score (0.0-1.0) |
-| `QDRANT_URL` | http://localhost:6333 | Qdrant server URL |
-| `QDRANT_COLLECTION_NAME` | medical_chunks | Qdrant collection name |
-| `LOG_FILE` | ./logs/app.log | Log file path |
-
-## Troubleshooting
-
-### Configuration Errors
-
-**Error**: "Configuration error: field required"
-```bash
-# Solution: Ensure required variables are set in .env
-cp .env.example .env
-# Edit .env and add COHERE_API_KEY and NCBI_EMAIL
-```
-
-**Error**: "NCBI_EMAIL must be a valid email address"
-```bash
-# Solution: Use a real email address with @ symbol
-NCBI_EMAIL=                      # Optional fallback; users enter email in the UI
-```
-
-### Import Errors
-
-**Error**: "ModuleNotFoundError"
-```bash
-# Solution: Install all dependencies
-pip install -r requirements.txt
-```
-
-### API Errors
-
-**Error**: "PubMed API error" or "Unable to reach PubMed"
-```bash
-# Check internet connection
-# Verify NCBI_EMAIL is set correctly
-# Optional: Add NCBI_API_KEY for higher rate limits
-```
-
-**Error**: "Gemini API error"
-```bash
-# Verify GEMINI_API_KEY is correct
-# Check API key has not expired
-# Ensure you have API credits/quota available
-```
-
-### PDF Processing Errors
-
-**Error**: "Unable to read PDF. File may be corrupted or encrypted"
-```bash
-# Solution: PDF may be encrypted or corrupted
-# Try a different PDF file
-# Ensure PDF contains extractable text (not scanned images)
-```
-
-## Development
-
-### Running Tests
-
-```bash
-# Install test dependencies
-pip install -r requirements-dev.txt
-
-# Run the regression suite
-python -m pytest
-```
-
-The regression suite does not require live MongoDB, Qdrant, PubMed, or Gemini
-credentials. Full end-to-end verification additionally requires the services
-and environment variables described in the Quick Start section.
-
-### Logging
-
-Logs are written to both console and `./logs/app.log` with structured format:
-```
-2024-01-15 10:23:45 - module_name - INFO - Log message
-```
-
-Log levels:
-- **INFO**: Normal operations
-- **WARNING**: Recoverable issues
-- **ERROR**: Failures preventing operation
-
-## Deployment
-
-### Local Deployment
-
-1. Follow Quick Start instructions
-2. Build the front-end: `cd web && npm install && npm run build`
-3. Run `python app.py`
-4. Access at http://localhost:7860
-
-### Production Deployment
-
-#### Using Docker (Recommended)
-
-```dockerfile
-FROM python:3.10-slim
-
-WORKDIR /app
-
-COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
-
-COPY . .
-
-EXPOSE 7860
-
-CMD ["python", "app.py"]
-```
-
-Build and run:
-```bash
-docker build -t smart-medical-assistant .
-docker run -p 7860:7860 --env-file .env smart-medical-assistant
-```
-
-#### Security Considerations
-
-1. **API Key Management**:
-   - Never commit `.env` to version control
-   - Use secrets management (AWS Secrets Manager, HashiCorp Vault)
-   - Rotate keys regularly
-
-2. **Access Control**:
-   - Deploy behind authentication proxy
-   - Use HTTPS with valid SSL certificate
-   - Implement rate limiting
-
-3. **Data Privacy**:
-   - Uploaded PDFs may contain sensitive medical data
-   - Store vector database on encrypted volumes
-   - Implement data retention policies
-
-4. **Resource Requirements**:
-   - CPU: 4+ cores
-   - RAM: 8+ GB
-   - Disk: 10+ GB (for vector store and logs)
-
-## License
-
-[Your License Here]
-
-## Contributing
-
-[Contribution Guidelines]
-
-## Support
-
-For issues and questions:
-- Check Troubleshooting section above
-- Review logs in `./logs/app.log`
-- Run the offline checks with `python -m pytest`
-
-## Acknowledgments
-
-- **LangChain & LangGraph**: Workflow orchestration
-- **Google Gemini**: Language model
-- **NCBI PubMed**: Medical research database
-- **Qdrant**: Vector storage
-- **Gradio**: User interface framework
-
-
-## Deployment Guide
-
-### Cloud Platform Options
-
-#### AWS Deployment
-
-**Using EC2**:
-1. Launch EC2 instance (t3.medium or larger)
-2. Install Python 3.9+
-3. Clone repository and install dependencies
-4. Configure security group (port 7860)
-5. Use systemd service for auto-restart
-
-```bash
-# Create systemd service file
-sudo nano /etc/systemd/system/medical-assistant.service
-```
-
-```ini
-[Unit]
-Description=Smart Medical Assistant
-After=network.target
-
-[Service]
-Type=simple
-User=ubuntu
-WorkingDirectory=/home/ubuntu/smart-medical-assistant
-Environment="PATH=/home/ubuntu/smart-medical-assistant/venv/bin"
-ExecStart=/home/ubuntu/smart-medical-assistant/venv/bin/python app.py
-Restart=always
-
-[Install]
-WantedBy=multi-user.target
-```
-
-```bash
-sudo systemctl enable medical-assistant
-sudo systemctl start medical-assistant
-```
-
-**Using ECS with Fargate**:
-1. Build and push Docker image to ECR
-2. Create ECS task definition
-3. Mount EFS volume for vector store persistence
-4. Configure ALB for HTTPS access
-5. Set environment variables via AWS Secrets Manager
-
-#### Google Cloud Platform
-
-**Using Cloud Run**:
-1. Build container image
-2. Push to Google Container Registry
-3. Deploy to Cloud Run with persistent disk
-4. Configure Cloud Load Balancer
-5. Use Secret Manager for API keys
-
-```bash
-gcloud run deploy medical-assistant \
-  --image gcr.io/PROJECT_ID/medical-assistant \
-  --platform managed \
-  --region us-central1 \
-  --allow-unauthenticated \
-  --memory 4Gi \
-  --cpu 2
-```
-
-#### Azure
-
-**Using Azure Container Instances**:
-1. Build and push image to Azure Container Registry
-2. Create Azure Files share for vector store
-3. Deploy container instance with volume mount
-4. Configure Application Gateway for SSL
-5. Use Azure Key Vault for secrets
-
-### Environment Variables for Production
-
-```env
-# Required
-GEMINI_API_KEY=<from-secrets-manager>
-NCBI_EMAIL=ops@yourorg.com
-NCBI_API_KEY=<from-secrets-manager>
-
-# Production overrides
-LLM_TEMPERATURE=0.05
-TOP_K=10
-CHUNK_SIZE=1200
-CHUNK_OVERLAP=300
-QDRANT_URL=https://your-qdrant-host
-QDRANT_COLLECTION_NAME=medical_chunks
-LOG_FILE=/var/log/medical-assistant/app.log
-```
-
-### Monitoring and Observability
-
-#### Application Metrics
-
-Track key metrics:
-- Request latency (p50, p95, p99)
-- Error rate by error type
-- Tool usage distribution (PubMed vs RAG vs both)
-- Vector store size and query latency
-- API quota usage (Gemini, PubMed)
-
-#### Logging
-
-Configure centralized logging:
-- **AWS**: CloudWatch Logs
-- **GCP**: Cloud Logging (Stackdriver)
-- **Azure**: Application Insights
-- **On-Premise**: ELK Stack or Splunk
-
-#### Health Checks
-
-Add health check endpoint for orchestrators:
-
-```python
-# Add to app.py for production
-@app.route("/health")
-def health_check():
-    return {"status": "healthy", "timestamp": datetime.now().isoformat()}
-```
-
-### Scaling Considerations
-
-1. **Horizontal Scaling**:
-   - Deploy multiple instances behind load balancer
-   - Use shared network storage (EFS, Cloud Filestore) for vector store
-   - Implement Redis for PubMed query caching across instances
-
-2. **Vertical Scaling**:
-   - Increase CPU for faster embedding generation
-   - Increase RAM for larger vector store in memory
-   - Use GPU instances for faster embeddings (optional)
-
-3. **Rate Limiting**:
-   - Implement per-user rate limits
-   - Queue requests during high load
-   - Cache frequent queries
-
-### Backup and Recovery
-
-1. **Database Backup**:
-```bash
-# Back up MongoDB and use Qdrant snapshots according to your deployment
-mongodump --uri "$MONGO_URI" --db "$MONGO_DB_NAME" --archive | gzip > mongo-backup-$(date +%Y%m%d).archive.gz
-```
-
-2. **Configuration Backup**:
-- Store `.env` in secrets manager
-- Version control all code
-- Document manual configuration steps
-
-### SSL/TLS Configuration
-
-For production, use HTTPS:
-
-**Using Nginx Reverse Proxy**:
-``
-ginx
-server {
-    listen 443 ssl;
-    server_name medical-assistant.yourorg.com;
-    
-    ssl_certificate /etc/letsencrypt/live/yourorg.com/fullchain.pem;
-    ssl_certificate_key /etc/letsencrypt/live/yourorg.com/privkey.pem;
-    
-    location / {
-        proxy_pass http://localhost:7860;
-        proxy_set_header Host $host;
-        proxy_set_header X-Real-IP $remote_addr;
-        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-        proxy_set_header X-Forwarded-Proto $scheme;
-    }
-}
-```
-
-**Using Caddy (Automatic HTTPS)**:
-```caddyfile
-medical-assistant.yourorg.com {
-    reverse_proxy localhost:7860
-}
-```
-
-### Performance Optimization
-
-1. **Embedding Cache**:
-   - Cache embeddings for frequently queried documents
-   - Use Redis or Memcached for distributed cache
-
-2. **Connection Pooling**:
-   - Reuse Qdrant and MongoDB connections
-   - Pool Gemini API connections
-
-3. **Async Processing**:
-   - Queue PDF processing for large files
-   - Use background workers for heavy operations
-
-### Compliance and Security
-
-1. **HIPAA Compliance** (if handling PHI):
-   - Encrypt data at rest and in transit
-   - Implement audit logging for all access
-   - Use BAA-compliant cloud services
-   - Regular security assessments
-
-2. **GDPR Compliance** (if serving EU users):
-   - Implement data deletion capabilities
-   - Provide data export functionality
-   - Document data processing activities
-   - User consent management
-
-3. **Access Control**:
-   - Implement authentication (OAuth, SAML, LDAP)
-   - Role-based access control (RBAC)
-   - Audit logs for sensitive operations
-
-### Maintenance
-
-1. **Dependency Updates**:
-```bash
-# Check for security updates
-pip list --outdated
-pip-audit  # Check for known vulnerabilities
-
-# Update dependencies
-pip install --upgrade -r requirements.txt
-```
-
-2. **Log Rotation**:
-```bash
-# Configure logrotate
-sudo nano /etc/logrotate.d/medical-assistant
-```
+|---|---|---|
+| `LLM_PROVIDER` | `cohere` | `cohere` or `gemini` |
+| `COHERE_API_KEY` / `GEMINI_API_KEY` | empty | Key for the selected provider (required) |
+| `LLM_MODEL` | `command-a-03-2025` | Model name |
+| `LLM_TEMPERATURE` | `0.1` | 0.0–2.0 |
+| `NCBI_EMAIL` / `NCBI_API_KEY` | empty | PubMed email fallback / higher rate limits |
+| `MONGO_URI` | `mongodb://localhost:27017` | MongoDB connection |
+| `MONGO_DB_NAME` | `medical_assistant` | Database name |
+| `QDRANT_URL` / `QDRANT_API_KEY` | `http://localhost:6333` / empty | Qdrant connection |
+| `QDRANT_COLLECTION_NAME` | `medical_chunks` | Collection name |
+| `QDRANT_TIMEOUT` | `30` | Seconds |
+| `EMBEDDING_MODEL` | `sentence-transformers/all-MiniLM-L6-v2` | Embedding model |
+| `CHUNK_SIZE` / `CHUNK_OVERLAP` | `1000` / `200` | Characters |
+| `TOP_K` | `5` | Passages retrieved (max 20) |
+| `SCORE_THRESHOLD` | `0.2` | Minimum relevance (0–1) |
+| `APP_HOST` / `APP_PORT` | `127.0.0.1` / `7860` | Server address |
+| `APP_SECRET` | random per start | Keeps users signed in across restarts |
+| `MAX_UPLOAD_MB` | `25` | Upload limit |
+| `GOOGLE_CLIENT_ID` | empty | Empty disables sign-up |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_FROM`, `SMTP_SSL` | port `587` | Password-reset email. With no host, codes are printed to the console and log |
+| `LOG_FILE` | `./logs/app.log` | Log path |
+
+## Project structure
 
 ```
-/var/log/medical-assistant/*.log {
-    daily
-    rotate 7
-    compress
-    delaycompress
-    notifempty
-    create 0644 app app
-}
+├── app.py          # Entry point
+├── api/            # FastAPI routes and session cookies
+├── graph/          # LangGraph state, nodes, workflow
+├── tools/          # PubMed, RAG, PDF ingestion, embeddings
+├── prompts/        # System and routing prompts
+├── src/            # Controllers, services, models, stores
+├── db/             # MongoDB and Qdrant clients
+├── config/         # Settings and logging
+├── web/            # React + TypeScript frontend
+├── ui/             # Legacy Gradio UI (not started by app.py)
+└── tests/          # Unit, API, UI and integration tests
 ```
-
-3. **Vector Store Maintenance**:
-- Monitor Qdrant collection health and create snapshots
-- Remove outdated documents
-- Reindex if performance degrades
-
-### Cost Optimization
-
-1. **Gemini API**:
-   - Use caching for repeated queries
-   - Optimize prompt length
-   - Monitor quota usage
-
-2. **Compute Resources**:
-   - Use spot/preemptible instances for non-critical workloads
-   - Auto-scale based on traffic
-   - Shut down dev/test environments when not in use
-
-3. **Storage**:
-   - Compress vector store backups
-   - Use lifecycle policies for old backups
-   - Archive old logs to cheaper storage tiers
-
-### Disaster Recovery
-
-1. **Backup Strategy**:
-   - Daily automated backups of vector store
-   - Configuration stored in version control
-   - API keys in secrets manager
-
-2. **Recovery Time Objective (RTO)**: Target 1 hour
-   - Automated deployment via CI/CD
-   - Pre-configured infrastructure as code
-   - Documented manual steps
-
-3. **Recovery Point Objective (RPO)**: Target 24 hours
-   - Daily vector store backups
-   - Uploaded PDFs backed up daily
-   - Acceptable to lose up to 24 hours of uploads
-
-### Production Checklist
-
-Before going live:
-- [ ] SSL/TLS certificate configured
-- [ ] Authentication and authorization implemented
-- [ ] Rate limiting configured
-- [ ] Monitoring and alerting set up
-- [ ] Backup and recovery tested
-- [ ] Security audit completed
-- [ ] Load testing performed
-- [ ] Disaster recovery plan documented
-- [ ] API keys rotated and secured
-- [ ] Compliance requirements verified
-
----
-
-**Last Updated**: 2024
-**Version**: 1.0.0
 
 ## Testing
 
-The test-suite needs **no network, Docker, GPU or API keys** - MongoDB is replaced by `mongomock`,
-Qdrant by its in-memory mode, the embedding model by a deterministic fake and the LLM by a scripted
-stand-in. PubMed responses are realistic XML parsed by the real `Bio.Entrez` reader.
+No network, Docker or API keys are needed: the databases, embedding model and LLM are replaced with test doubles.
 
 ```bash
 pip install -r requirements-dev.txt
-pytest                                   # ~270 tests, ~20 s
-pytest --cov=. --cov-report=term-missing # coverage (about 92 %)
-pytest tests/unit                        # fast unit tests only
-pytest -m integration                    # whole-app journeys (UI handlers + LangGraph + stores)
+pytest                                    # full suite
+pytest tests/unit                         # unit tests only
+pytest -m integration                     # end-to-end journeys
+pytest --cov=. --cov-report=term-missing  # coverage
 ```
 
-| Folder | What it covers |
+On Python 3.13, also run `pip install audioop-lts` (needed by the legacy Gradio tests).
+
+## Limitations and security
+
+- Scanned (image-only) PDFs are not supported (no OCR), and Arabic PDF text may extract in the wrong order.
+- Questions, conversation history and retrieved passages are sent to the LLM provider. **Do not upload identifiable patient data.**
+- Not production-ready as is: there is no general rate limiting, and the session cookie is not marked `Secure`. Fix both and use HTTPS before exposing it publicly.# 🏥 Smart Medical Assistant
+
+An agentic RAG system for medical questions. For each question it decides whether to search **PubMed**, your **uploaded PDFs**, both, or neither, then answers with the sources it used.
+
+> **⚠️ Disclaimer:** for education and information only. It is not medical advice. Always consult a qualified healthcare professional.
+
+## Features
+
+- **Agentic routing** with LangGraph: PubMed, local documents, both, or a direct answer
+- **Local RAG** over PDFs, isolated per user and workspace
+- **Evidence panel** listing the document pages and PubMed papers behind each answer
+- **Two LLM providers:** Cohere (default) or Google Gemini
+- **Web app ("Pulse")** in React + TypeScript with live progress, drag & drop upload, Arabic/RTL and dark mode
+- **Accounts:** sign up with Google, password reset by email code, signed httpOnly session cookies
+- **Saved conversations** per workspace
+
+## How it works
+
+```mermaid
+graph TD
+    Q[Question] --> A[Agent node]
+    A -->|research question| P[PubMed tool]
+    A -->|uploaded documents| R[RAG tool]
+    A -->|no retrieval needed| F[Final response node]
+    P --> F
+    R --> F
+    F --> ANS[Answer + sources]
+
+    P <--> N[(NCBI Entrez)]
+    R <--> V[(Qdrant: vectors)]
+    R <--> M[(MongoDB: chunk text)]
+```
+
+- Questions that explicitly mention a file, PDF, CV or document (English or Arabic) go straight to the RAG tool. Otherwise the LLM chooses the tools.
+- **Ingestion:** PDF → text per page → overlapping chunks → MongoDB (text) + Qdrant (embeddings). Chunks never cross pages, so cited page numbers are exact.
+
+## Tech stack
+
+| Layer | Technology |
 |---|---|
-| `tests/unit` | settings, password hashing, Mongo/Qdrant layers, PDF extraction + chunking, RAG and PubMed tools, routing rules, LLM nodes, citations, controllers, documents service |
-| `tests/ui` | every Gradio handler (auth, workspaces, documents, conversations, chat) and the wiring of every event (arity, event types) |
-| `tests/integration` | register -> upload PDF -> ask -> sources -> reload conversation; PubMed path; per-user isolation; cleanup |
+| Orchestration | LangGraph + LangChain |
+| LLM | Cohere `command-a-03-2025` (default) or Google Gemini |
+| Embeddings | `sentence-transformers/all-MiniLM-L6-v2` (runs on CPU) |
+| Storage | Qdrant (vectors), MongoDB (users, workspaces, files, chunks, conversations) |
+| Research | NCBI PubMed via Biopython |
+| Backend | FastAPI |
+| Frontend | React 18, TypeScript, Vite |
 
-## Interface guide
+## Getting started
 
-1. **Create an account** - a first workspace is created for you.
-2. **Workspace** (sidebar, top) - documents and conversations are scoped to it. Switch, create or delete workspaces.
-3. **Documents** - upload a PDF; uploading the same file name again *replaces* the old copy. Remove single documents from the accordion.
-4. **Settings -> NCBI email** - needed only for PubMed searches (not stored).
-5. Ask a question. The **Sources** panel lists exactly the documents (with page) and PubMed papers (linked) the answer was built from, and is restored when you reopen a conversation.
+### Prerequisites
+
+- Python 3.10+ (3.10–3.12 recommended)
+- Node.js 18+
+- MongoDB and Qdrant (local or cloud)
+- A Cohere **or** Gemini API key
+- A Google OAuth client ID (required to create accounts)
+
+### 1. Clone and install
+
+```bash
+git clone https://github.com/kareem1099/Medical-Assitant.git
+cd Medical-Assitant
+
+python -m venv venv
+source venv/bin/activate        # Windows: venv\Scripts\activate
+pip install -r requirements.txt
+```
+
+### 2. Start MongoDB and Qdrant
+
+```bash
+docker run -d -p 27017:27017 -v mongo_data:/data/db --name mongo mongo:7
+docker run -d -p 6333:6333 -v qdrant_data:/qdrant/storage --name qdrant qdrant/qdrant
+```
+
+### 3. Configure
+
+```bash
+cp .env.example .env
+```
+
+**Cohere (default):**
+
+```env
+LLM_PROVIDER=cohere
+COHERE_API_KEY=your_key
+LLM_MODEL=command-a-03-2025
+```
+
+**Gemini:**
+
+```env
+LLM_PROVIDER=gemini
+GEMINI_API_KEY=your_key
+LLM_MODEL=gemini-3.8-flash
+```
+
+> `LLM_MODEL` must match the provider. Changing `LLM_PROVIDER` alone keeps the Cohere model name and requests will fail.
+
+**Google sign-in:** in Google Cloud Console → APIs & Services → Credentials, create an OAuth 2.0 Client ID of type *Web application*. Add `http://localhost:7860` (and `http://localhost:5173` for development) to *Authorized JavaScript origins*, then set:
+
+```env
+GOOGLE_CLIENT_ID=your_client_id
+APP_SECRET=a_long_random_string
+```
+
+### 4. Build the frontend and run
+
+```bash
+cd web
+npm install
+npm run build
+cd ..
+python app.py
+```
+
+Open http://localhost:7860.
+
+### Frontend development
+
+With `python app.py` running, start the Vite dev server in a second terminal:
+
+```bash
+cd web
+npm run dev
+```
+
+Open http://localhost:5173.
+
+## Usage
+
+1. Sign in with Google. A first workspace is created for you.
+2. Upload PDFs in the **Library** tab. Re-uploading the same file name replaces it.
+3. For PubMed search, add your email in **Settings** (or set `NCBI_EMAIL`).
+4. Ask a question and check the **Evidence** panel.
+
+| Question type | Example |
+|---|---|
+| Research | "Recent studies on hypertension treatment" |
+| Your documents | "According to the uploaded protocol, what are the discharge criteria?" |
+| Both | "How does our uploaded diabetes protocol compare to recent research?" |
+| General | "Explain how insulin works" |
+
+## Configuration
+
+| Variable | Default | Description |
+|---|---|---|
+| `LLM_PROVIDER` | `cohere` | `cohere` or `gemini` |
+| `COHERE_API_KEY` / `GEMINI_API_KEY` | empty | Key for the selected provider (required) |
+| `LLM_MODEL` | `command-a-03-2025` | Model name |
+| `LLM_TEMPERATURE` | `0.1` | 0.0–2.0 |
+| `NCBI_EMAIL` / `NCBI_API_KEY` | empty | PubMed email fallback / higher rate limits |
+| `MONGO_URI` | `mongodb://localhost:27017` | MongoDB connection |
+| `MONGO_DB_NAME` | `medical_assistant` | Database name |
+| `QDRANT_URL` / `QDRANT_API_KEY` | `http://localhost:6333` / empty | Qdrant connection |
+| `QDRANT_COLLECTION_NAME` | `medical_chunks` | Collection name |
+| `QDRANT_TIMEOUT` | `30` | Seconds |
+| `EMBEDDING_MODEL` | `sentence-transformers/all-MiniLM-L6-v2` | Embedding model |
+| `CHUNK_SIZE` / `CHUNK_OVERLAP` | `1000` / `200` | Characters |
+| `TOP_K` | `5` | Passages retrieved (max 20) |
+| `SCORE_THRESHOLD` | `0.2` | Minimum relevance (0–1) |
+| `APP_HOST` / `APP_PORT` | `127.0.0.1` / `7860` | Server address |
+| `APP_SECRET` | random per start | Keeps users signed in across restarts |
+| `MAX_UPLOAD_MB` | `25` | Upload limit |
+| `GOOGLE_CLIENT_ID` | empty | Empty disables sign-up |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_FROM`, `SMTP_SSL` | port `587` | Password-reset email. With no host, codes are printed to the console and log |
+| `LOG_FILE` | `./logs/app.log` | Log path |
+
+## Project structure
+
+```
+├── app.py          # Entry point
+├── api/            # FastAPI routes and session cookies
+├── graph/          # LangGraph state, nodes, workflow
+├── tools/          # PubMed, RAG, PDF ingestion, embeddings
+├── prompts/        # System and routing prompts
+├── src/            # Controllers, services, models, stores
+├── db/             # MongoDB and Qdrant clients
+├── config/         # Settings and logging
+├── web/            # React + TypeScript frontend
+├── ui/             # Legacy Gradio UI (not started by app.py)
+└── tests/          # Unit, API, UI and integration tests
+```
+
+## Testing
+
+No network, Docker or API keys are needed: the databases, embedding model and LLM are replaced with test doubles.
+
+```bash
+pip install -r requirements-dev.txt
+pytest                                    # full suite
+pytest tests/unit                         # unit tests only
+pytest -m integration                     # end-to-end journeys
+pytest --cov=. --cov-report=term-missing  # coverage
+```
+
+On Python 3.13, also run `pip install audioop-lts` (needed by the legacy Gradio tests).
+
+## Limitations and security
+
+- Scanned (image-only) PDFs are not supported (no OCR), and Arabic PDF text may extract in the wrong order.
+- Questions, conversation history and retrieved passages are sent to the LLM provider. **Do not upload identifiable patient data.**
+- Not production-ready as is: there is no general rate limiting, and the session cookie is not marked `Secure`. Fix both and use HTTPS before exposing it publicly.
